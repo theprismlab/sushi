@@ -1,0 +1,17 @@
+{
+  "nc_variability_threshold": 1,
+  "error_rate_threshold": 0.05,
+  "pc_viability_threshold": 0.25,
+  "nc_raw_count_threshold": 100,
+  "well_reads_threshold": 100,
+  "contamination_threshold": 0.8,
+  "cb_mae_threshold": 1,
+  "cb_spearman_threshold": 0.8,
+  "cb_cl_ratio_low_negcon": 0,
+  "cb_cl_ratio_high_negcon": 100,
+  "cb_cl_ratio_low_poscon": 0,
+  "cb_cl_ratio_high_poscon": 100,
+  "pool_well_delta_threshold": 5,
+  "pool_well_fraction_threshold": 0.4,
+  "fraction_expected_controls": 0.667
+}

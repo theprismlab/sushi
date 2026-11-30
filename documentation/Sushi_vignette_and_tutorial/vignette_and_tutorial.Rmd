@@ -76,30 +76,50 @@ if (!dir.exists(local_sushi_path)) {
 }
 
 if (!dir.exists(local_test_data_path)) {
-  stop("Local vignette data not found at ", local_sushi_path)
+  stop("Local vignette data not found at ", local_test_data_path)
 }
 # Pull column schema from the github repo
 schema_path = file.path(local_sushi_path, "sushilib", "sushi_io", "schema.yml")
 ```
 
 # Sushi pipeline overview
-**Sushi** is the PRISM data processing pipeline that converts raw PRISM barcode counts, obtained from sequencing data, into normalized counts and log2 fold changes (L2FCs). A quick overview of the key parts of the pipeline is described below. First, in the **collate_counts** module, raw counts of PRISM barcodes from individual flow cells and flow cell lanes are aggregated appropriately. The **filter_counts** module maps each barcode to its corresponding cell line or control barcode identity and removes any spurious barcodes. The **normalize** module then normalizes raw cell line counts using spiked-in control barcodes to control for variability in PCR or DNA concentration. Next, **compute_l2fc** calculates L2FCs for each cell line in each treatment replicate. Treatment replicates are further collapsed in **collapse_replicates**, which computes L2FCs across replicates. The **qc_tables** module then performs quality control to flag low quality pcr wells or cell lines, with poorly performing wells being removed from the normalized counts file and unreliable cell lines being removed from the log fold change file. The **dose_response** module fits dose–response curves using cell line viability (2^L2FC) for each treatment, and uses this to compute AUC (Area Under Curve) values. Finally, univariate and multivariate associations between L2FC/AUCs values and DepMap feature data are performed in the **biomarker** module. The output files containing normalized counts, LFC, and collapsed LFC are partitioned by collaborator, then used for downstream dose-response and biomarker analysis.
+**Sushi** is the PRISM data processing pipeline that converts raw PRISM barcode counts, obtained from sequencing data, into normalized counts and log2 fold changes (L2FCs). The pipeline runs as a linear series of modules:
+
+1. **collate_counts** aggregates raw counts of PRISM barcodes across individual flow cells and flow cell lanes.
+2. **filter_counts** maps each barcode to its corresponding cell line or control barcode identity and removes any spurious barcodes.
+3. **normalize** normalizes raw cell line counts using spiked-in control barcodes to control for variability in PCR or DNA concentration.
+4. **compute_l2fc** calculates L2FCs for each cell line in each treatment replicate.
+5. **collapse_replicates** collapses L2FCs across replicates to a single value per cell line and treatment condition.
+6. **qc_tables** performs quality control to flag low-quality PCR wells or cell lines. Poorly performing wells are removed from the normalized counts file, and unreliable cell lines are removed from the log fold change files.
+7. **dose_response** fits dose–response curves using cell line viability (2^L2FC) for each treatment, and uses them to compute AUC (Area Under Curve) values.
+8. **biomarker** computes univariate and multivariate associations between L2FC/AUC values and DepMap feature data.
+
+The output files containing normalized counts, L2FC, and collapsed L2FC are partitioned by collaborator, then used for downstream dose-response and biomarker analysis.
 
 ![](images/sushi_workflow.png)
 
 # Getting started with Sushi
-**Sushi** is the PRISM pipeline designed to process raw barcode counts from sequencing experiments. The sushi pipeline github repository can be found at <https://github.com/theprismlab/sushi/tree/main>
-It follows a linear structure, with each step implemented as a separate module. Each module includes: (1) a Bash script to launch the module, (2) an R setup script containing the necessary parameters and inputs for the module, and (3) a core R script that defines the module’s function(s). All three scripts are contained in their corresponding folder under the `sushi/scripts/` directory. Common utility functions used across modules are defined in the `sushi/scripts/utils/` folder. This vignette is located in the `sushi/vignette/` folder.
+**Sushi** is the PRISM pipeline designed to process raw barcode counts from sequencing experiments. The sushi pipeline github repository can be found at <https://github.com/theprismlab/sushi/tree/main>.
 
-This vignette uses data from screening encorafenib in an MTS format screen that can be downloaded https://assets.clue.io/vignette_test_data/vignette_test_data.zip
+This vignette explains the pipeline's methods and shows how to run the underlying R functions interactively on example data. If you instead want to run the full pipeline end-to-end on your own raw data, see [Running sushi on your own data](../running_sushi.md).
 
-**Details about Sushi output files, including column definitions, can be found in the  accompanying spreadsheet: ** https://docs.google.com/spreadsheets/d/1A_9OlCjcTVJIhe1zwQjdcVyT9K3wrL4FMv0HwimZoW4/edit?usp=sharing
+The pipeline follows a linear structure, with each step implemented as a separate module. Each module includes: (1) a Bash script to launch the module (`<module>.sh`), (2) an R entry script that parses the module's parameters and inputs (`<module>.R`), and (3) an R script that defines the module's function(s) (`<module>_functions.R`). All three scripts are contained in their corresponding folder under the `sushi/scripts/` directory. Common utility functions used across modules are defined in `sushi/scripts/utils/`. This vignette is located in the `sushi/documentation/Sushi_vignette_and_tutorial/` folder.
 
-Sushi uses a few important groups of columns during data processing. It is helpful to be familiar with these columns to follow the data processing steps. These are:
-`cell_line_cols`: columns used to identify a unique instance of a barcoded cell line. These are `depmap_id`, `lua`, `pool_id`, and `cell_set`;
-`sig_cols`: columns used to describe each unique treatment condition at the collapsed LFC level (i.e., not including replicates);
-`id_cols` columns identifying each unique PCR sample;
-`control_cols` columns that help identify and group appropriate control wells for a given treatment.
+This vignette uses data from screening encorafenib in an MTS format screen, which can be downloaded from <https://assets.clue.io/vignette_test_data/vignette_test_data.zip>. To run the code in this vignette:
+
+1. Clone the sushi repository: `git clone https://github.com/theprismlab/sushi.git`
+2. Download and unzip the vignette test data linked above.
+3. Set `local_sushi_path` and `local_test_data_path` in the setup chunk at the top of this file to those two locations.
+4. Install the R packages loaded in the examples below (`tidyverse`, `magrittr`, `data.table`, `ggrepel`, `drc`, `dr4pl`, `rlang`, `matrixStats`, and the Bioconductor packages `rhdf5` and `WGCNA`). The full list of package versions used to compile this document is printed in the [R environment information] section at the end.
+
+**Details about Sushi output files, including column definitions, can be found in the [column reference](../column_reference.md)** (also available as a [Google spreadsheet](https://docs.google.com/spreadsheets/d/1A_9OlCjcTVJIhe1zwQjdcVyT9K3wrL4FMv0HwimZoW4/edit?usp=sharing)).
+
+Sushi uses a few important groups of columns during data processing. It is helpful to be familiar with these groups to follow the data processing steps:
+
+* `cell_line_cols`: columns used to identify a unique instance of a barcoded cell line. These are `depmap_id`, `lua`, `pool_id`, and `cell_set`.
+* `sig_cols`: columns used to describe each unique treatment condition at the collapsed L2FC level (i.e., not including replicates).
+* `id_cols`: columns identifying each unique PCR sample, typically `pcr_plate` and `pcr_well`.
+* `control_cols`: columns that help identify and group the appropriate control wells for a given treatment.
 
 
 # Data Processing
@@ -123,16 +143,15 @@ Next, the **filter_counts** module (`sushi/scripts/filter_counts/filter_counts.R
 ### Description
 
 
-To correct for amplification differences between wells, control barcodes at fixed concentrations are spiked into each PCR well. The raw counts of the control barcodes obtained from each well are linearly proportional to their input amount. The median of this proportionality factor is then used to scale raw counts in each well and obtain normalized counts in the **normalize** module (`sushi/scripts/normalize/normalize.R`). The CB_normalize module requires `filtered_counts.csv` and `CB_meta.csv` files as inputs. Although these files are not available to collaborators, the essential content used to normalize data is present in the normalized counts file shared to collaborators.
+To correct for amplification differences between wells, control barcodes at fixed concentrations are spiked into each PCR well. The raw counts of the control barcodes obtained from each well are linearly proportional to their input amount. The median of this proportionality factor is then used to scale raw counts in each well and obtain normalized counts in the **normalize** module (`sushi/scripts/normalize/normalize.R`). The normalize module requires `filtered_counts.csv` and `CB_meta.csv` files as inputs. Although these files are not provided to collaborators directly, the essential content used to normalize the data is present in the normalized counts file shared with collaborators.
 
+For each combination of PCR plate, PCR well, and control barcode dosage, the dose intercept (`dose_intercept`) is the difference between the known log2 dose of the control barcode and the mean log2 raw count. Then, for each PCR plate and PCR well, the control barcode intercept (`cb_intercept`) is computed as the median of the dose intercepts across all control barcodes in that well. After normalization, a pseudovalue is added to avoid infinite values in log space. The exact pseudovalue is the normalized value for a read count of 10 using the fits of the negative controls of a PCR plate; a read count of 10 is the detection limit of the sequencers.
 
-For each combination of PCR plate, PCR well, and control barcode dosage: the dose intercept (`dose_intercept`) is the difference between the known log2 dose of the control barcode and the mean log2 raw count. Then, for each PCR plate and PCR well, compute the control barcode intercept (`cb_intercept`) as the median of the dose intercepts across all control barcodes in that well. After normalization, a pseudovalue is added to avoid infinite values in log space. The exact pseudovalue is the normalized value for a read count of 10 using the fits of the negative controls of a PRC plate. The read count of 10 is the detection limit of the sequencers.
-
-You may recreate the necessary input from your level 3 data or normalized and raw counts data download found on your PRISM Portal page and using the downloadable excel sheet to ensure necessary columns in your input files:
+You can recreate the necessary inputs from the normalized and raw counts data downloads found on your PRISM Portal page, using the column description spreadsheet in the `documentation/` folder to confirm the necessary columns in your input files.
 
 ### Example
 
-Here, we describe an example of how to test run module on your own data from the PRISM portal. Although `filtered_counts.csv` and `CB_meta.csv` are not provided, they can be made from the normalized data download and the data column definition spreadsheet as a reference. The `pseudocount` is a count we add to raw counts when taking the log2 transform. `input_id_cols` is a vector of column identifying unique samples.
+Here, we describe an example of how to test run this module on your own data from the PRISM portal. Although `filtered_counts.csv` and `CB_meta.csv` are not provided, they can be made from the normalized data download, using the data column definition spreadsheet as a reference. The `pseudocount` is a count added to raw counts when taking the log2 transform. `input_id_cols` is a vector of columns identifying unique samples.
 
 ```{r example normalization, echo = T, eval = T}
 # Load into environment ----
@@ -149,7 +168,7 @@ input_id_cols <- c("pcr_plate", "pcr_well")
 negcon_cols <- c("pcr_plate", "pert_vehicle")
 
 # Identify control barcodes that can be used for normalization
-cb_annots = flag_control_bcs(filtered_count = filtered_counts,
+cb_annots = flag_control_bcs(filtered_counts = filtered_counts,
                              CB_meta = CB_meta,
                              id_cols = input_id_cols,
                              negcon_type = "ctl_vehicle",
@@ -202,7 +221,7 @@ At PRISM, we strive to deliver results with great quality and reliability from o
 
 ### Measures of cell line quality
 
-The following four metrics define cell line failure on a particular PCR plate. Note that the two metrics utilizing a positive control are only used if there are is a positive control in the experiment. The cell line may pass on other PCR plates containing treatment replicates. If only one replicate of the cell line passes across all PCR plates containing the cell line, then the cell is deemed to have failed at the pert plate (set of replicates that may be across PCR plate) level. Log2-viability data from passing cell lines are provided in downloads files. 
+The following four metrics define cell line failure on a particular PCR plate. Note that the two metrics utilizing a positive control are only used if there is a positive control in the experiment. A cell line may fail on one PCR plate but pass on other PCR plates containing treatment replicates. If no more than one replicate of the cell line passes across all PCR plates containing the cell line, then the cell line is deemed to have failed at the pert plate level (the set of replicates, which may span PCR plates). Log2-viability data from passing cell lines are provided in the downloads files.
 
 * The cell line is sufficiently abundant in the negative control condition (`nc_raw_counts_threshold`). In particular, a cell line needs to have a median raw count > 40 across negative control wells on the PCR plate
 
@@ -248,7 +267,7 @@ A PRISM screen may incorporate multiple types of replicates that is denoted as b
 
 * **Technical replicates** (`tech_rep`) are repeated PCR reactions of the same biological sample under the same treatment conditions. 
 
-Sushi first computes log2 fold changes (L2FCs) across technical replicates and then collapses these values into a summary for each biological replicate. To quantify cell line growth and sensitivity to treatments, the **compute_l2fc** (`sushi/scripts/compute_l2fc/compute_l2fc.R`) first computes the mean normalized counts across technical replicates since there is less variability between technical replicates compared to biological replicates. Then, log2 fold change is computed by comparing these means to those of the negative control samples, using the formula:
+Sushi first computes log2 fold changes (L2FCs) across technical replicates and then collapses these values into a summary for each biological replicate. To quantify cell line growth and sensitivity to treatments, the **compute_l2fc** module (`sushi/scripts/compute_l2fc/compute_l2fc.R`) first computes the mean normalized counts across technical replicates, since there is less variability between technical replicates compared to biological replicates. Then, the log2 fold change is computed by comparing these means to those of the negative control samples, using the formula:
 
 $$
 L2FC_{i,j} = log_2({x_{t_{i,j}}})-log_2({x_{nc_{i,j}}}) 
@@ -285,7 +304,7 @@ l2fc = compute_l2fc(normalized_counts = normalized_counts,
                     sig_cols = sig_cols,
                     ctrl_cols = ctrl_cols,
                     log2_norm_col = log2_norm_col,
-                    cell_line_col = cell_line_cols)
+                    cell_line_cols = cell_line_cols)
 
 head(l2fc)
 ```
@@ -325,7 +344,7 @@ head(corrected_l2fc)
 ## Collapsing log2 fold changes across replicates {.tabset}
 
 ### Description
-From L2FCs calculated in the previous module, **collapse_replicates** (`sushi/scripts/collapse_replicates.R`) uses L2FC and takes the median across biological replicates. This gives us one median L2FC per cell line in each treatment condition.
+From the L2FCs calculated in the previous module, **collapse_replicates** (`sushi/scripts/collapse_replicates/collapse_replicates.R`) takes the median across biological replicates. This gives one median L2FC per cell line in each treatment condition.
 
 
 ### Example
@@ -380,7 +399,7 @@ Although Sushi processes the entire screen—including all submitted compounds�
 
 ### General Description
 
-The **drc** module (`sushi/scripts/drc/dose_reponse.R`) fits 4-parameter dose-response curves (DRCs) to the viability (fold-change with respect to DMSO) of each cell line in all replicates that pass QC. The four parameters are upper limit ($UL$), lower limit ($LL$), slope ($s$), and inflection point ($EC50$).
+The **drc** module (`sushi/scripts/drc/dose_response.R`) fits 4-parameter dose-response curves (DRCs) to the viability (fold-change with respect to DMSO) of each cell line in all replicates that pass QC. The four parameters are upper limit ($UL$), lower limit ($LL$), slope ($s$), and inflection point ($EC50$).
 The equation for the curve is defined as:
 
 $$
@@ -391,7 +410,7 @@ $$
 
 The fit is performed with the following restrictions:
 
-* For single agent studies, We support the predicted viability to decrease with increasing dose by constraining the slope parameter ($s$ < 1e-5). For combination studies, we relax this slope constraint since the two agents could be antagonistic.
+* For single agent studies, we expect the predicted viability to decrease with increasing dose, and enforce this by constraining the slope parameter ($s$ < 1e-5). For combination studies, we relax this slope constraint since the two agents could be antagonistic.
 
 * For single agent studies, we constrain the upper limit of the fit to be between 0.8 and 1.01. For combination studies, this constraint is relaxed as the viability at the anchor dose can be lower, and the upper limit of the fit is between 0 and 1.
 
@@ -401,7 +420,7 @@ The fit is performed with the following restrictions:
 
 Since the nonlinear optimization underlying the curve fit can return a local optimum, we first fit the data using a number of different optimization methods and initial conditions implemented in the `drc` and `dr4pl` packages, and then report the fit with the smallest mean squared error (MSE). The `dr4pl` package provides a robust fit in some scenarios where the naive fit fails to converge.
 
-The Area Under Curve (AUC) values are computed for each dose-response curve by integrating the numerical fit. IC50 values are computed only for the curves where have data for more than 5 doses that drop below 50% viability. The Riemann AUC (AUCr) values are computed from the data points directly as the Riemann sum of the viabilities capped at 1:
+The Area Under Curve (AUC) values are computed for each dose-response curve by integrating the numerical fit. IC50 values are computed only for curves where we have data for more than 5 doses and the curve drops below 50% viability. The Riemann AUC (AUCr) values are computed from the data points directly as the Riemann sum of the viabilities capped at 1:
 
 $$
 AUC_r = \frac{1}{n} \sum_{i=1}^{n}min(FC_i, 1) 
@@ -412,9 +431,9 @@ In scenarios where no fit converges, fit parameters for the cell line are not pr
 
 ### Example
 
-Here is an example of how to run the dose_response module on your own data.`dose_cols` is a list of columns containing perturbagen doses, which is used to check that there is only one column with doses. `type_col` is a string designating which column denotes the type of treatment that each sample is, and `cap_of_viability` is the maximum value given to a cell line's viability.
+Here is an example of how to run the dose_response module on your own data. `dose_col` is the column containing perturbagen doses, `type_col` is a string designating which column denotes the type of treatment for each sample, and `cap_for_viability` is the maximum value given to a cell line's viability.
 
-The following example uses two cell, one with a BRAF mutation and one without, in the presense of Encorafenib.
+The following example uses two cell lines, one with a BRAF mutation and one without, in the presence of encorafenib.
 ```{r example drc, echo = T, eval = T}
 # Load into environment ----
 require(dr4pl)
@@ -450,7 +469,7 @@ dose_response <- create_drc_table(LFC = l2fc %>% filter(depmap_id %in% select_ce
                                 treatment_cols = treatment_cols,
                                 dose_col = dose_col,
                                 l2fc_col = l2fc_column,
-                                type_col = type_col,
+                                type_column = type_col,
                                 cap_for_viability = cap_for_viability)
 
 head(dose_response)
@@ -512,7 +531,7 @@ drc_plot <- ggplot() +
   geom_point(data = l2fc, aes(x = pert_dose, y = viability, color = line_annot, group = depmap_id), alpha = 0.6) +
   scale_x_log10(breaks = x_axis_breaks) +
   geom_vline(data = dose_response, aes(xintercept = inflection, color = line_annot), linetype = "dashed") +
-  coord_cartesian(ylim = c(0, 1.5))
+  coord_cartesian(ylim = c(0, 1.5)) +
   labs(title = "Dose-Response Curves of a BRAF mutant and WT",
        x = "Doses",
        y = "Response",
@@ -524,7 +543,7 @@ print(drc_plot)
 
 ### Lineage enrichment boxplots
 
-Using more cell lines from the dose-response results in conjunction with the lineage information in the available h5 file (more information in the biomarker section), you can recreate the lineage enrichment boxplots seen on the PRISM portla by plotting lineages and the cell line's AUC.
+Using the dose-response results in conjunction with the lineage information in the available h5 file (more information in the biomarker section), you can recreate the lineage enrichment boxplots seen on the PRISM Portal by plotting each lineage against the cell lines' AUCs.
 
 ```{r example univariate lineage boxplots, echo = T, eval = T}
 drc_table = read_data_table(file.path(local_test_data_path, "drc_table.csv"), schema_path)
@@ -651,7 +670,9 @@ for(dataset in c("Expression", "CRISPR", "Mutation")) {
 }
 ```
 
-##### If you have AUCs, here is an example of how to calculate univariate biomarkers using them.
+##### Univariate biomarkers using AUCs
+
+If you have AUCs, here is an example of how to calculate univariate biomarkers using them.
 ```{r example univariate biomarker with aucs, echo = T, eval = T}
 # Biomarkers using AUC from DRC output ----
 drc_table <- read_data_table(file.path(local_test_data_path, "drc_table.csv"), schema_path)
@@ -680,13 +701,15 @@ biomarkers_auc %>% arrange(q_val) %>% head()
 For each log2 viability at each dose (including $log_2AUC$), multivariate models are trained and fit using the molecular characterizations and genetic dependencies of the PRISM cell lines. The resulting importance of various features can be used to suggest potential biomarkers of compound response or to inform potential hypotheses for mechanisms of action. The dose or curve-level statistic used is noted in the “Dose” column.
 
 Random forest models are trained using:
-CCLE model: Cancer Cell Line Encyclopedia (CCLE) features (copy number alterations, RNA expression, mutation status and lineage annotation)
-Complete model: Cancer Cell Line Encyclopedia (CCLE) features + reverse phase protein array data (RPPA) + CRISPR + miRNA + metabolomics (MET).
-For each feature of each model, feature importance is computed after normalization (the sum of the importances is set to 1 in each model) and tabulated along with the accuracy measures. High variable importance and high accuracy for a given feature suggests that it is important for predicting sensitivity (at the given dose modeled). The feature importances are not directional quantities. 
+
+* **CCLE model**: Cancer Cell Line Encyclopedia (CCLE) features (copy number alterations, RNA expression, mutation status and lineage annotation)
+* **Complete model**: CCLE features + reverse phase protein array data (RPPA) + CRISPR + miRNA + metabolomics (MET)
+
+For each feature of each model, feature importance is computed after normalization (the sum of the importances is set to 1 in each model) and tabulated along with the accuracy measures. High variable importance and high accuracy for a given feature suggests that it is important for predicting sensitivity (at the given dose modeled). The feature importances are not directional quantities.
 
 #### Example
 
-Here is an example of how to run the multivariate biomarker function on your data. Inputs are the similar to those for the univariate biomarker function. `W` is confounder matrix. It should not contain and NAs, rows are indexed by depmap_ids and aligned with Y. Its default is NULL. `k` is the number of cross validation fold, and its default is 10.
+Here is an example of how to run the multivariate biomarker function on your data. Inputs are similar to those for the univariate biomarker function. `W` is a confounder matrix; it should not contain any NAs, its rows are indexed by depmap_ids and aligned with `Y`, and its default is NULL. `k` is the number of cross validation folds, with a default of 10.
 
 ```{r example multivariate biomarker, echo = T, eval = T}
 # Load into environment ----
@@ -731,7 +754,9 @@ biomarkers <- multivariate_biomarker_table(
 biomarkers %>% arrange(., -RF.imp.mean) %>% head()
 ```
 
-##### Here is an example of how to calculate multivariate biomarkers with AUCs
+##### Multivariate biomarkers using AUCs
+
+Here is an example of how to calculate multivariate biomarkers with AUCs.
 
 ```{r example multivariate biomarker with aucs, echo = T, eval = T}
 drc_table <- read_data_table(file.path(local_test_data_path, "drc_table.csv"), schema_path)

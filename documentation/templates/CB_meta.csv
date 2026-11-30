@@ -1,0 +1,7 @@
+forward_read_barcode,cb_name,cb_log2_dose,cb_ladder,cb_type
+AAAACCCCGGGGTTTTAAAACCCC,cb_1,0.0,h-a,well_norm
+CCCCGGGGTTTTAAAACCCCGGGG,cb_2,2.0,h-a,well_norm
+GGGGTTTTAAAACCCCGGGGTTTT,cb_3,4.0,h-a,well_norm
+TTTTAAAACCCCGGGGTTTTAAAA,cb_4,6.0,h-a,well_norm
+AAAAGGGGCCCCTTTTAAAAGGGG,cb_5,8.0,h-a,well_norm
+CCCCTTTTGGGGAAAACCCCTTTT,cb_6,10.0,h-a,well_norm

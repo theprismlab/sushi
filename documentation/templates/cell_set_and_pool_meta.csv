@@ -1,0 +1,3 @@
+cell_set,depmap_id,lua,pool_id,growth_condition
+MY_CELL_SET,ACH-000001,LUA-000001,POOL1,adherent
+MY_CELL_SET,ACH-000002,LUA-000002,POOL1,adherent

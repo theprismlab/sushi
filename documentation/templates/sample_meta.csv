@@ -1,0 +1,5 @@
+pcr_plate,pcr_well,index_1,index_2,flowcell_names,flowcell_lanes,cell_set,pert_plate,replicate_plate,pert_type,pert_name,pert_id,pert_dose,pert_dose_unit,pert_vehicle,day,bio_rep,tech_rep,cb_ladder,project_code,x_project_id
+PLATE1.X1,A01,AACCGGTT,TTGGCCAA,HXXXXXXXX,"1,2",MY_CELL_SET,PLATE1,X1,trt_cp,my-compound,CMPD-001,1.0,uM,DMSO,5,1,1,h-a,MY_SCREEN,MY_PROJECT
+PLATE1.X1,A02,AACCGGTT,GGTTAACC,HXXXXXXXX,"1,2",MY_CELL_SET,PLATE1,X1,trt_cp,my-compound,CMPD-001,0.1,uM,DMSO,5,1,1,h-a,MY_SCREEN,MY_PROJECT
+PLATE1.X1,A03,AACCGGTT,CCAATTGG,HXXXXXXXX,"1,2",MY_CELL_SET,PLATE1,X1,ctl_vehicle,DMSO,DMSO,0,uM,DMSO,5,1,1,h-a,MY_SCREEN,MY_PROJECT
+PLATE1.X1,A04,AACCGGTT,TTCCGGAA,HXXXXXXXX,"1,2",MY_CELL_SET,PLATE1,X1,trt_poscon,my-poscon,POSCON-01,10.0,uM,DMSO,5,1,1,h-a,MY_SCREEN,MY_PROJECT
