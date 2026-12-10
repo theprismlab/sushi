@@ -95,3 +95,60 @@ test_that("compute_l2fc logs treatments that have no matching negative control",
   expect_equal(suppressMessages(do.call(compute_l2fc, args)), l2fc)
   expect_false(dir.exists(out))
 })
+
+test_that("the removal grid counts removed and kept points at both grains", {
+  # 2 PCR plates x 2 wells, a cell set of 3 lines in 2 pools, plus a well without a cell set
+  sample_meta = expand.grid(pcr_plate = c("P1", "P2"), pcr_well = c("A01", "A02"), stringsAsFactors = FALSE)
+  sample_meta$pert_plate = "PERT1"
+  sample_meta$cell_set = "CS1"
+  sample_meta = rbind(sample_meta, data.frame(pcr_plate = "P1", pcr_well = "A03", pert_plate = "PERT1", cell_set = NA))
+  cells = data.frame(cell_set = "CS1", pool_id = c("PA", "PA", "PB"),
+                     depmap_id = c("ACH-1", "ACH-2", "ACH-3"), lua = c("L1", "L2", "L3"))
+
+  log_row = function(...) {
+    row = list(...)
+    row[setdiff(c("category", REMOVAL_KEY_COLS), names(row))] = NA
+    as.data.frame(row)
+  }
+  logs = dplyr::bind_rows(
+    # Listed out of pipeline order: the cell line removal also covers the well removed earlier
+    log_row(module = "compute_l2fc", step = "plate_cell_qc_flags", reason = "nc_variability", category = "qc_flag",
+            pert_plate = "PERT1", cell_set = "CS1", pool_id = "PA", depmap_id = "ACH-1", lua = "L1"),
+    log_row(module = "well_metrics", step = "id_cols_qc_flags", reason = "well_reads", category = "qc_flag",
+            pcr_plate = "P1", pcr_well = "A01", pert_plate = "PERT1", cell_set = "CS1"),
+    log_row(module = "filter_counts", step = "skipped_wells", reason = "skipped_by_echo", category = "skipped_well",
+            pcr_plate = "P2", pcr_well = "A02", pert_plate = "PERT1", cell_set = "CS1", pool_id = "PB"),
+    # Not placed on the grid: reads, control barcodes and treatment level removals
+    log_row(module = "collate_counts", step = "unknown_barcodes", reason = "unknown_barcode",
+            category = "read_level", pcr_plate = "P1", pcr_well = "A02"),
+    log_row(module = "compute_l2fc", step = "control_barcodes", reason = "control_barcode",
+            category = "by_design", pcr_plate = "P1", pert_plate = "PERT1"),
+    log_row(module = "bias_correction", step = "apply_bias_correction", reason = "non_finite", category = "technical",
+            pert_plate = "PERT1", depmap_id = "ACH-3", lua = "L3", pert_id = "BRD-1"))
+
+  grid = build_removal_grid(logs, sample_meta, cells)
+  n = function(...) sum(dplyr::filter(grid, ...)$n_points)
+
+  # Both grains hold every point: 4 wells x 3 lines
+  expect_equal(n(grain == "cell_line_pcr_plate"), 12)
+  expect_equal(n(grain == "pool_pcr_well"), 12)
+  for (g in names(GRID_GRAINS)) {
+    # The whole well, credited to well_metrics although ACH-1 was removed again later
+    expect_equal(n(grain == g, reason == "well_reads"), 3)
+    # ACH-1 in the three other wells
+    expect_equal(n(grain == g, reason == "nc_variability"), 3)
+    # Pool PB (one line) in one well
+    expect_equal(n(grain == g, reason == "skipped_by_echo"), 1)
+    expect_equal(n(grain == g, is.na(reason)), 5)
+  }
+  expect_setequal(na.omit(grid$module), c("well_metrics", "compute_l2fc", "filter_counts"))
+  # ACH-1 is gone from both PCR plates, ACH-2 only from the flagged well
+  expect_equal(n(grain == "cell_line_pcr_plate", depmap_id == "ACH-1", !is.na(reason)), 4)
+  expect_equal(n(grain == "cell_line_pcr_plate", depmap_id == "ACH-2", !is.na(reason)), 1)
+  expect_equal(n(grain == "pool_pcr_well", pcr_plate == "P1", pcr_well == "A01", pool_id == "PA", !is.na(reason)), 2)
+
+  # Nothing removed: every point is kept
+  kept = build_removal_grid(logs[0, ], sample_meta, cells)
+  expect_equal(sum(kept$n_points), 24)
+  expect_true(all(is.na(kept$reason)))
+})

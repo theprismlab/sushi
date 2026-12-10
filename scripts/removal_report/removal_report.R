@@ -10,6 +10,9 @@ source("removal_report/removal_report_functions.R")
 # Argument parser ----
 parser <- ArgumentParser()
 parser$add_argument("-o", "--out", default = getwd(), help = "Build directory. Default is working directory")
+parser$add_argument("--sample_meta", default = "sample_meta.csv", help = "Sample metadata file in the build directory")
+parser$add_argument("--cell_set_and_pool_meta", default = "cell_set_and_pool_meta.csv",
+                    help = "Cell set and pool metadata file in the build directory")
 args <- parser$parse_args()
 
 # Combine the removal logs written by the other modules ----
@@ -32,3 +35,17 @@ summary_outpath = file.path(args$out, "data_removal_summary.csv")
 message("Writing out data_removal_summary to ", summary_outpath)
 readr::write_csv(report$summary, summary_outpath, na = "")
 check_file_exists(summary_outpath)
+
+# Removal grid: removed and kept points per cell line x PCR plate and per pool x PCR well ----
+meta_paths = file.path(args$out, c(args$sample_meta, args$cell_set_and_pool_meta))
+if (all(file.exists(meta_paths))) {
+  grid = build_removal_grid(logs = read_removal_logs(log_dir),
+                            sample_meta = data.table::fread(meta_paths[1], colClasses = "character"),
+                            cell_set_and_pool_meta = data.table::fread(meta_paths[2], colClasses = "character"))
+  grid_outpath = file.path(args$out, "data_removal_grid.csv")
+  message("Writing out data_removal_grid to ", grid_outpath)
+  readr::write_csv(grid, grid_outpath, na = "")
+  check_file_exists(grid_outpath)
+} else {
+  message("Skipping data_removal_grid, missing ", paste(meta_paths[!file.exists(meta_paths)], collapse = ", "))
+}

@@ -65,3 +65,81 @@ build_removal_report = function(log_dir) {
 
   return(list(detail = detail, summary = summary))
 }
+
+# Pipeline order, used to credit a point to the first step that removed it
+MODULE_ORDER = c("create_sample_meta", "create_cell_meta", "collate_counts", "filter_counts", "normalize",
+                 "well_metrics", "compute_l2fc", "bias_correction", "collapse_replicates", "drc", "synergy")
+
+# Columns that identify one point: a cell line in a PCR well
+POINT_COLS = c("pert_plate", "pcr_plate", "pcr_well", "cell_set", "pool_id", "depmap_id", "lua")
+
+# The two grains the grid is written at. A point is their common refinement, so every coarser
+# grouping (PCR well, pool x PCR plate, cell line x pert plate, ...) is a sum over one of them.
+GRID_GRAINS = list(cell_line_pcr_plate = c("pert_plate", "pcr_plate", "cell_set", "pool_id", "depmap_id", "lua"),
+                   pool_pcr_well = c("pert_plate", "pcr_plate", "pcr_well", "cell_set", "pool_id"))
+
+#' Build the removal grid
+#'
+#' Lays the removal logs over every expected point (cell line x PCR well) of the build, so that the
+#' fraction of removed points can be taken over any combination of well, plate, pool and cell line.
+#' A point removed by several steps is credited to the first one in pipeline order.
+#'
+#' Removals keyed on a treatment (no matching negative control, bias correction, dose response, ...)
+#' cannot be tied to PCR wells and are left out, as are read counts and control barcodes.
+#' Those remain in the summary table.
+#'
+#' @param logs Removal logs, as returned by read_removal_logs.
+#' @param sample_meta Sample metadata with one row per PCR well.
+#' @param cell_set_and_pool_meta Members of each cell set.
+#' @returns Dataframe with the number of points (n_points) per group of each grain in GRID_GRAINS and
+#'          removal reason. Points that were kept have a missing module, step, reason and category.
+build_removal_grid = function(logs, sample_meta, cell_set_and_pool_meta) {
+  label_cols = c("module", "step", "reason", "category")
+  as_chr_dt = function(df, cols) {
+    df = add_missing_cols(as.data.frame(df), cols)[cols]
+    df[] = lapply(df, as.character)
+    data.table::as.data.table(unique(df))
+  }
+
+  # Every expected point: the wells that have a cell set, crossed with the members of that cell set
+  # ponytail: one character row per point, about as large as normalized_counts. Integer ids if memory gets tight.
+  wells = as_chr_dt(sample_meta, c("pert_plate", "pcr_plate", "pcr_well", "cell_set"))
+  cells = as_chr_dt(cell_set_and_pool_meta, c("cell_set", "pool_id", "depmap_id", "lua"))
+  points = merge(wells[!cell_set %in% c(NA, "NA", "", " ")], cells, by = "cell_set", allow.cartesian = TRUE)
+
+  logs = add_missing_cols(logs, c(label_cols, REMOVAL_KEY_COLS))
+  logs = logs |>
+    dplyr::filter(category != "read_level", step != "control_barcodes",
+                  is.na(pert_id), is.na(pert_name), is.na(pert_dose)) |>
+    dplyr::arrange(match(module, MODULE_ORDER))
+  logs$order = seq_len(nrow(logs))
+  # A cell line identifies its pool, and lines in several pools are logged with a joined pool_id
+  logs$pool_id[!is.na(logs$depmap_id)] = NA
+
+  # Match each log row to its points on whichever keys it has
+  removed = data.table::data.table(order = integer())
+  if (nrow(logs) > 0) {
+    key_pattern = apply(!is.na(logs[POINT_COLS]), 1, function(has) paste(POINT_COLS[has], collapse = ","))
+    removed = lapply(split(logs, key_pattern), function(part) {
+      by = POINT_COLS[!is.na(unlist(part[1, POINT_COLS]))]
+      if (length(by) == 0) return(NULL) # nothing to match on
+      merge(points, data.table::as.data.table(part[c(by, "order")]), by = by, allow.cartesian = TRUE)
+    }) |> data.table::rbindlist(fill = TRUE)
+  }
+  removed = add_missing_cols(as.data.frame(removed), POINT_COLS) |>
+    dplyr::arrange(order) |>
+    dplyr::distinct(dplyr::across(tidyselect::all_of(POINT_COLS)), .keep_all = TRUE) |>
+    dplyr::select(tidyselect::all_of(c(POINT_COLS, "order"))) |>
+    dplyr::left_join(logs[c("order", label_cols)], by = "order")
+  points = merge(points, data.table::as.data.table(removed), by = POINT_COLS, all.x = TRUE)
+
+  lapply(names(GRID_GRAINS), function(grain) {
+    points |>
+      dplyr::count(dplyr::across(tidyselect::all_of(c(GRID_GRAINS[[grain]], label_cols))), name = "n_points") |>
+      dplyr::mutate(grain = grain)
+  }) |>
+    dplyr::bind_rows() |>
+    as.data.frame() |>
+    add_missing_cols(POINT_COLS) |>
+    dplyr::select(grain, tidyselect::all_of(c(POINT_COLS, label_cols)), n_points)
+}
