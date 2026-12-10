@@ -151,3 +151,54 @@ build_removal_grid = function(logs, sample_meta, cell_set_and_pool_meta) {
     add_missing_cols(POINT_COLS) |>
     dplyr::select(grain, tidyselect::all_of(c(POINT_COLS, label_cols)), n_points)
 }
+
+#' Rules behind the removal reasons
+#'
+#' Spells out the rule and threshold that each threshold-based removal reason stands for.
+#' Values that sushi reads from qc_params.json are taken from `qc_params`. The others are fixed in the
+#' code of the module named next to them, and have to be updated here if they change there.
+#'
+#' @param qc_params Named list of the QC parameters of the build, as read from qc_params.json.
+#' @returns Named character vector, from reason to rule.
+removal_rules = function(qc_params = list()) {
+  p = function(name) if (is.null(qc_params[[name]])) "(not in qc_params)" else as.character(qc_params[[name]])
+  c(
+    # well_metrics: id_cols_qc_flags
+    well_reads = paste("median control barcode reads <", p("well_reads_threshold")),
+    contamination = paste("fraction of expected reads <", p("contamination_threshold")),
+    cb_linearity = paste("control barcode MAE >", p("cb_mae_threshold"), "or Spearman <", p("cb_spearman_threshold")),
+    cb_cl_ratio = paste0("control barcode to cell line read ratio outside ", p("cb_cl_ratio_low_negcon"), " to ",
+                         p("cb_cl_ratio_high_negcon"), " (vehicle wells) or ", p("cb_cl_ratio_low_poscon"), " to ",
+                         p("cb_cl_ratio_high_poscon"), " (positive control wells)"),
+    # qc_tables: plate_cell_qc_flags. A cell line is removed from a pert plate when too few replicates pass.
+    nc_variability = paste("MAD of log2 normalized counts in negative controls >", p("nc_variability_threshold")),
+    error_rate = paste("error rate >", p("error_rate_threshold")),
+    pc_viability = paste("positive control viability >", p("pc_viability_threshold")),
+    nc_raw_count = paste("median raw count in negative controls <=", p("nc_raw_count_threshold")),
+    too_few_passing_replicates = "passing replicates of the pert plate hold no more than one treatment replicate",
+    # qc_tables: get_outlier_pools, fixed defaults
+    "pool failed" = "pool median differs from the plate's control profile by > 2 (log2)",
+    "Well has several failing pools" = "more than 25% of the well's pools differ from the control profile by > 2 (log2)",
+    "Pool fails in several wells" = "pool differs from the control profile by > 2 (log2) in more than 25% of the plate's control wells",
+    # normalize: get_valid_norm_cbs, fixed
+    not_enough_valid_control_barcodes = "4 or fewer usable control barcodes in the well",
+    # collapse_replicates: flag_breaks, fixed defaults
+    "Detected pool valley" = "more than 25% of the pool's cell lines are killed (l2fc < -2) at a dose but not at its neighbours (l2fc > -1)",
+    "Detected pool hill" = "more than 25% of the pool's cell lines survive (l2fc > -1) at a dose but are killed at its neighbours (l2fc < -2)",
+    "Several pools in cell_set break monotonicity" = "more than 50% of the cell set's pools break monotonicity for the treatment",
+    # drc
+    four_or_fewer_doses_in_screen = "4 or fewer unique doses",
+    four_or_fewer_finite_doses = "4 or fewer doses with a finite l2fc"
+  )
+}
+
+#' Add the rule behind each reason as a `threshold` column
+#'
+#' A reason made of several flags joined by "|" gets the rule of each. Reasons without a rule are left missing.
+add_thresholds = function(df, rules) {
+  df$threshold = vapply(strsplit(as.character(df$reason), "|", fixed = TRUE), function(flags) {
+    found = rules[intersect(flags, names(rules))]
+    if (length(found) == 0) NA_character_ else paste(found, collapse = "; ")
+  }, character(1))
+  df
+}

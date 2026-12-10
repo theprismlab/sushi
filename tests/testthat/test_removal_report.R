@@ -156,3 +156,13 @@ test_that("the removal grid counts removed and kept points at both grains", {
   expect_equal(sum(kept$n_points), 24)
   expect_true(all(is.na(kept$reason)))
 })
+
+test_that("reasons are given the rule and threshold behind them", {
+  rules = removal_rules(list(nc_variability_threshold = "1", error_rate_threshold = "0.05"))
+  df = add_thresholds(data.frame(reason = c("error_rate|nc_variability", "not_in_assay_pool", NA, "well_reads")), rules)
+  expect_equal(df$threshold[1], "error rate > 0.05; MAD of log2 normalized counts in negative controls > 1")
+  expect_true(all(is.na(df$threshold[2:3])))
+  # A threshold missing from qc_params is called out rather than left blank
+  expect_match(df$threshold[4], "not in qc_params")
+  expect_equal(nrow(add_thresholds(data.frame(reason = character()), rules)), 0)
+})
