@@ -76,6 +76,7 @@ cell_line_cols = unlist(strsplit(args$cell_line_cols, ","))
 count_threshold = as.numeric(args$count_threshold)
 pseudocount = as.numeric(args$pseudocount)
 filter_qc_flags = as.logical(toupper(args$filter_qc_flags))
+reset_removal_log(args$out, "well_metrics")
 negcon = args$negcon_type
 
 # Create a qc output directory if one does not exist
@@ -140,6 +141,15 @@ if (filter_qc_flags == TRUE) {
   message("Writing filtered normalized_counts to ", filt_norm_counts_outpath)
   write_out_table(table = id_cols_filt_normalized_counts, path = filt_norm_counts_outpath)
   check_file_exists(filt_norm_counts_outpath)
+
+  # Log the wells that were filtered out along with their flag
+  well_flags = id_cols_qc_flags_table |>
+    dplyr::distinct(dplyr::across(tidyselect::all_of(id_cols)), .keep_all = TRUE) |>
+    dplyr::select(tidyselect::all_of(c(id_cols, "qc_flag")))
+  log_removals(dplyr::inner_join(normalized_counts, well_flags, by = id_cols), args$out,
+               module = "well_metrics", step = "id_cols_qc_flags", category = "qc_flag", level = "pcr_well",
+               keys = c("pcr_plate", "pcr_well", "pert_plate", "cell_set"), before = normalized_counts,
+               reason_col = "qc_flag")
 } else {
   message("Normalized counts NOT filtered for qc_flags.")
 }

@@ -50,6 +50,7 @@ plate_cell_qc_path = args$plate_cell_qc_path
 
 # If l2fc files already exist, remove them ----
 delete_existing_files(args$out, "^l2fc")
+reset_removal_log(args$out, "compute_l2fc")
 
 # Filter out failing pools
 if (args$filter_failed_lines) {
@@ -66,10 +67,31 @@ if (args$filter_failed_lines) {
   failed_pools = pool_qc |> dplyr::filter(!is.na(plate_flag)) |> dplyr::select(all_of(join_cols))
 
   message("Removing ", nrow(failed_pools), " failing pools ...")
+  pool_flags = pool_qc |> dplyr::filter(!is.na(plate_flag)) |> dplyr::select(all_of(c(join_cols, "plate_flag")))
+  log_removals(dplyr::inner_join(normalized_counts, pool_flags, by = join_cols), args$out,
+               module = "compute_l2fc", step = "pool_well_qc_flags", category = "qc_flag", level = "pool_well",
+               keys = c("pcr_plate", "pcr_well", "pert_plate", "cell_set", "pool_id"),
+               before = normalized_counts, reason_col = "plate_flag")
   normalized_counts = normalized_counts |> dplyr::anti_join(failed_pools, by = join_cols)
 } else {
   message("Skipping pool filters ...")
 }
+
+# Log the rows that are never carried into l2fc ----
+# Control barcodes, logged per PCR plate
+if ("cb_name" %in% colnames(normalized_counts)) {
+  log_removals(normalized_counts |> dplyr::filter(!is.na(cb_name)), args$out, module = "compute_l2fc",
+               step = "control_barcodes", reason = "control_barcode", category = "by_design",
+               level = "pcr_plate", keys = c("pcr_plate", "pert_plate"))
+}
+# Wells that are not treatments or negative controls
+cell_line_counts = filter_control_barcodes(normalized_counts)
+log_removals(cell_line_counts |>
+               dplyr::filter(pert_type %in% c("empty", "", "CB_only", NA, "day_0")) |>
+               dplyr::mutate(removal_reason = paste0("pert_type_", pert_type)),
+             args$out, module = "compute_l2fc", step = "non_treatment_wells", category = "by_design",
+             level = "pcr_well", keys = c("pcr_plate", "pcr_well", "pert_plate"),
+             before = cell_line_counts, reason_col = "removal_reason")
 
 # Compute log2 fold changes ----
 print("Collapsing tech reps and computing log-fold change ...")
@@ -79,7 +101,8 @@ l2fc= compute_l2fc(normalized_counts= normalized_counts,
                    bio_rep_col = bio_rep_col,
                    ctrl_cols= ctrl_cols,
                    log2_norm_col= log2_norm_col,
-                   cell_line_cols= cell_line_cols)
+                   cell_line_cols= cell_line_cols,
+                   out= args$out)
 
 # If filter_failed_lines is TRUE, filter out failed cell lines from the output file ----
 if (args$filter_failed_lines) {
@@ -100,6 +123,17 @@ if (args$filter_failed_lines) {
   failed_lines_pert_plate = plate_cell_qc %>% filter(qc_pass_pert_plate == FALSE) %>% select(all_of(join_cols))
 
   message("Removing ", nrow(failed_lines_pert_plate), " failing cell lines ...")
+  # Log the removed cell lines. The reason is every flag the line has on the PCR plates of the pert plate.
+  # A line with no flag is removed because too few of its replicates passed.
+  failed_line_flags = plate_cell_qc |>
+    dplyr::filter(qc_pass_pert_plate == FALSE) |>
+    dplyr::group_by(across(all_of(join_cols))) |>
+    dplyr::summarise(qc_flag = paste(sort(unique(na.omit(qc_flag))), collapse = "|"), .groups = "drop") |>
+    dplyr::mutate(qc_flag = ifelse(qc_flag == "", "too_few_passing_replicates", qc_flag))
+  log_removals(dplyr::inner_join(l2fc, failed_line_flags, by = join_cols), args$out,
+               module = "compute_l2fc", step = "plate_cell_qc_flags", category = "qc_flag",
+               level = "cell_line_pert_plate", keys = c("pert_plate", "cell_set", "pool_id", "depmap_id", "lua"),
+               before = l2fc, reason_col = "qc_flag")
   l2fc = l2fc %>% anti_join(failed_lines_pert_plate, by = join_cols)
 }
 

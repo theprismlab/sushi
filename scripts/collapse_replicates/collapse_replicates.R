@@ -32,6 +32,7 @@ args <- parser$parse_args()
 
 # If the output file already exists, remove it ----
 delete_existing_files(args$out, "collapsed_l2fc")
+reset_removal_log(args$out, "collapse_replicates")
 
 # Collapse biological replicates ----
 lfc_values= read_data_table(args$lfc)
@@ -106,6 +107,13 @@ if (args$mt_filter == TRUE) {
   # Filter out failing pools from collapsed_l2fc
   failed_pools = flagged_trt_pools |> dplyr::filter(!is.na(cell_set_flag))
   message("Filtering out ", nrow(failed_pools), " pools from collapsed_l2fc")
+  log_removals(dplyr::inner_join(collapsed_l2fc,
+                                 failed_pools |> dplyr::select(all_of(c(trt_pool_cols, "cell_set_flag"))),
+                                 by = trt_pool_cols),
+               args$out, module = "collapse_replicates", step = "monotonicity_filter", category = "qc_flag",
+               level = "treatment_pool",
+               keys = c("pert_plate", "cell_set", "pool_id", "pert_id", "pert_name", "pert_dose", "x_project_id"),
+               before = collapsed_l2fc, reason_col = "cell_set_flag")
   collapsed_l2fc = collapsed_l2fc |> dplyr::anti_join(failed_pools, by = trt_pool_cols)
 } else {
   message("Monotonicity QC filter: Off")

@@ -110,13 +110,43 @@ def filter_nan_flowcells(df, build_dir):
         with open(output_path, "a") as f:
             f.write(warning_message + "\n")
 
-        # Write the filtered DataFrame to a CSV file
-        df_filtered = df.dropna(subset=["flowcell_names"])
+        # Write the dropped rows to a CSV file
+        df_dropped = df[df["flowcell_names"].isna()]
         filtered_path = os.path.join(build_dir, "logs/na_flowcells.csv")
-        df_filtered.to_csv(filtered_path, index=False, mode="a", header=False)
+        df_dropped.to_csv(filtered_path, index=False, mode="a", header=False)
 
     # Drop rows with NaN in "flowcell_names"
     return df.dropna(subset=["flowcell_names"])
+
+
+def log_na_flowcell_removals(dropped, kept, build_dir):
+    """Write the sample meta rows dropped for missing flowcells to the removal log.
+
+    Same file layout as log_removals in utils/kitchen_utensils.R, which the removal_report module reads.
+    """
+    log_dir = os.path.join(build_dir, "removal_logs")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, "removal_log_create_sample_meta.csv")
+    totals_path = os.path.join(log_dir, "removal_log_create_sample_meta_totals.csv")
+    # Clear the logs from a previous run
+    for path in (log_path, totals_path):
+        if os.path.exists(path):
+            os.remove(path)
+
+    labels = {"module": "create_sample_meta", "step": "filter_nan_flowcells", "level": "pcr_well"}
+    keys = [col for col in ("pcr_plate", "pcr_well", "pert_plate") if col in dropped.columns]
+    if len(dropped) > 0:
+        dropped[keys].assign(
+            **labels, reason="missing_flowcell_names", category="technical", n_rows=1
+        ).to_csv(log_path, index=False)
+
+    # Number of wells per plate before the rows were dropped
+    plate_cols = [col for col in ("pert_plate", "pcr_plate") if col in keys]
+    before = pd.concat([dropped, kept])
+    if plate_cols and len(before) > 0:
+        before.groupby(plate_cols, dropna=False).size().reset_index(name="n_total").assign(
+            **labels
+        ).to_csv(totals_path, index=False)
 
 
 def rename_val_projects(df, screen):
@@ -204,11 +234,14 @@ def main():
                     "index_set",
                 ],
             )
-            .pipe(filter_nan_flowcells, build_dir)
         )
+        # Keep the rows without flowcells so they can be written to the removal log
+        na_flowcell_rows = df[df["flowcell_names"].isna()]
+        df = filter_nan_flowcells(df, build_dir)
 
         # Filter to only pert_plates that belong to the exact screen
         df = df[df["pert_plate"].isin(valid_pert_plates)]
+        na_flowcell_rows = na_flowcell_rows[na_flowcell_rows["pert_plate"].isin(valid_pert_plates)]
         print(f"Filtered to {len(df)} rows with pert_plates from screen {screen}")
 
         # Subset to provided pert plates if any
@@ -217,6 +250,9 @@ def main():
                 f"pert_plate provided, filtering sample_metadata to pert plates: {pert_plates}"
             )
             df = df[df["pert_plate"].isin(pert_plates)]
+            na_flowcell_rows = na_flowcell_rows[na_flowcell_rows["pert_plate"].isin(pert_plates)]
+
+        log_na_flowcell_removals(dropped=na_flowcell_rows, kept=df, build_dir=build_dir)
 
         print("Retrieved following sample_metadata from COMET: ")
         print(df.head())

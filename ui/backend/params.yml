@@ -263,6 +263,12 @@ params:
     type: bool
     default: false
     label: QC images
+  - name: REMOVAL_REPORT
+    group: qc_modules
+    type: bool
+    default: true
+    label: Data removal report
+    help: Summarises everything the other modules removed. Runs after them, before the upload steps.
   - name: FILTER_QC_FLAGS
     group: qc_modules
     type: bool

@@ -123,6 +123,11 @@ existing_groups = rhdf5::h5ls(file.path(args$out, "dmso_synergy.h5"))
 # Create group name and filter for only cls that were sampled
 trt_synergy[, group_name := do.call(paste, c(.SD, sep = "__")), .SDcols = group_name_cols]
 # Filter out names not in hf file
+reset_removal_log(args$out, "synergy")
+log_removals(trt_synergy[!group_name %in% existing_groups$name, ], args$out, module = "synergy",
+             step = "empirical_pvalues", reason = "no_dmso_background", category = "analysis",
+             level = "cell_line", keys = c("pert_plate", "cell_set", "pool_id", "depmap_id", "lua"),
+             before = trt_synergy)
 trt_synergy = trt_synergy[group_name %in% existing_groups$name, ]
 
 # Calculate emperical pvalues using mapply

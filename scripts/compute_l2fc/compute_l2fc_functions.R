@@ -13,6 +13,8 @@
 #' @param log2_norm_col - a string containing the name of the column to use as counts to calculate l2fc values.
 #'          Generally log2_normalized_n if running on normalized_counts or n if running on filtered_counts
 #' @param cell_line_cols - Vector of columns that define a cell line. Defaults to lua, depmap_id, and pool_id
+#' @param out - Optional build directory. If given, treatments without a matching control are written
+#'          to the removal log.
 #' @return - l2fc data.frame with l2fc column
 #' @export
 compute_l2fc= function(normalized_counts,
@@ -21,7 +23,8 @@ compute_l2fc= function(normalized_counts,
                        bio_rep_col = "bio_rep",
                        ctrl_cols= c('cell_set', 'day'), # will probably be a subset of sig_cols
                        log2_norm_col="log2_normalized_n",
-                       cell_line_cols= c('lua', 'depmap_id', 'pool_id')) {
+                       cell_line_cols= c('lua', 'depmap_id', 'pool_id'),
+                       out= NULL) {
   
   # Validation: Check that sig_cols are in normalized_counts ----
   if(validate_columns_exist(sig_cols, normalized_counts) == FALSE) {
@@ -76,7 +79,17 @@ compute_l2fc= function(normalized_counts,
   }
 
   # Join neg_cons and compute l2fc ----
-  l2fc= collapsed_tech_rep %>% dplyr::filter(!pert_type %in% c(control_type, 'day_0')) %>% 
+  treatments= collapsed_tech_rep %>% dplyr::filter(!pert_type %in% c(control_type, 'day_0'))
+
+  # Treatments without a matching negative control are dropped by the inner join below
+  if(!is.null(out)) {
+    log_removals(dplyr::anti_join(treatments, controls, by= union(cell_line_cols, ctrl_cols)), out,
+                 module= 'compute_l2fc', step= 'join_negative_controls', reason= 'no_matching_negative_control',
+                 category= 'technical', level= 'cell_line_treatment',
+                 keys= c("pert_plate", "cell_set", "pool_id", "depmap_id", "lua", "pert_id", "pert_name", "pert_dose", "x_project_id"), before= treatments)
+  }
+
+  l2fc= treatments %>%
     dplyr::inner_join(controls, by= union(cell_line_cols, ctrl_cols), relationship= 'many-to-one') %>%
     dplyr::mutate(l2fc = log2(mean_normalized_n) - log2(control_median_normalized_n)) %>%
     dplyr::select(-mean_n, -control_median_n)

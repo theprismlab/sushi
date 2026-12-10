@@ -51,6 +51,7 @@ if (args$out == ""){
 # If output files already exist, remove them ----
 delete_existing_files(args$out, "filtered_counts")
 delete_existing_files(args$out, "annotated_counts")
+reset_removal_log(args$out, "filter_counts")
 
 # Read in all input files ----
 prism_barcode_counts= read_data_table(args$prism_barcode_counts)
@@ -81,6 +82,9 @@ id_cols= unlist(strsplit(args$id_cols, ","))
 duplicate_ids <- cell_set_and_pool_meta %>%
   dplyr::count(depmap_id, lua, cell_set, name = "count") %>%
   dplyr::filter(count > 1)
+log_removals(duplicate_ids, args$out, module = "filter_counts", step = "duplicate_cell_lines",
+             reason = "duplicated_in_cell_set", category = "technical", level = "cell_line",
+             keys = c("cell_set", "depmap_id", "lua"), before = cell_set_and_pool_meta)
 
 if (nrow(duplicate_ids) > 0) {
   print("The following lua + depmap_id combinations are duplicated in a single cell set")
@@ -98,6 +102,17 @@ module_outputs= filter_raw_reads(prism_barcode_counts= prism_barcode_counts,
                                  CB_meta= CB_meta,
                                  id_cols= id_cols,
                                  barcode_col= args$barcode_col)
+
+# Log what filter_raw_reads left out of filtered_counts ----
+# Wells without a cell set have no expected cell lines
+log_removals(sample_meta[cell_set %in% c(NA, 'NA', '', ' '),], args$out, module = "filter_counts",
+             step = "wells_without_cell_set", reason = "no_cell_set", category = "by_design",
+             level = "pcr_well", keys = c("pcr_plate", "pcr_well", "pert_plate"), before = sample_meta)
+# Reads from known barcodes that were not expected in the well
+log_removals(module_outputs$annotated_counts[expected_read == FALSE,], args$out, module = "filter_counts",
+             step = "unexpected_reads", reason = "read_not_expected_in_well", category = "read_level",
+             level = "pcr_well", keys = c("pcr_plate", "pcr_well", "pert_plate"),
+             before = module_outputs$annotated_counts, reads_col = "n")
 
 # Validation: Basic file size check ----
 if(sum(module_outputs$filtered_counts$n) == 0) {
@@ -118,6 +133,8 @@ if(args$rm_data | args$filter_skipped_wells){
 }
 
 # Remove data ----
+# Manual removals and skipped wells are logged as pools in PCR wells
+pool_well_keys = c("pcr_plate", "pcr_well", "pert_plate", "cell_set", "pool_id")
 print(paste("rm_data:", args$rm_data))
 # Remove data if needed
 if(args$rm_data){
@@ -126,6 +143,9 @@ if(args$rm_data){
   print('Data to remove:')
   print(head(data_to_remove))
   filt_rm <- remove_data(filtered_counts, data_to_remove)
+  log_removals(dplyr::anti_join(filtered_counts, filt_rm, by = colnames(filtered_counts)), args$out,
+               module = "filter_counts", step = "data_to_remove", reason = "manual_removal",
+               category = "manual", level = "pool_well", keys = pool_well_keys, before = filtered_counts)
 
   # re-point to what filtered_counts should be
   filtered_counts <- filt_rm
@@ -137,6 +157,9 @@ if(exists("skipped_wells") && args$filter_skipped_wells && nrow(skipped_wells) >
   print('Skipped wells:')
   print(head(skipped_wells))
   filt_skipped <- filter_skipped_wells(filtered_counts, skipped_wells)
+  log_removals(dplyr::anti_join(filtered_counts, filt_skipped, by = colnames(filtered_counts)), args$out,
+               module = "filter_counts", step = "skipped_wells", reason = "skipped_by_echo",
+               category = "skipped_well", level = "pool_well", keys = pool_well_keys, before = filtered_counts)
 
   # re-point to what filtered_counts should be
   filtered_counts <- filt_skipped

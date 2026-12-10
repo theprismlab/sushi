@@ -47,6 +47,7 @@ req_negcon_reps = as.integer(args$req_negcon_reps) # Using default value
 
 # Remove normalized files that already exist in the directory
 delete_existing_files(args$out, "normalized_counts")
+reset_removal_log(args$out, "normalize")
 
 # Identify CBs in PCR wells that can be normalized.
 message("Identifying control barcodes to normalize ...")
@@ -71,6 +72,21 @@ message("Normalization method: ", norm_method)
 message("Pseudocount value: ", input_pseudocount)
 normalized_counts = normalize(X = filtered_counts, cb_annots = cb_annots,
                               id_cols = input_id_cols, pseudocount = input_pseudocount)
+
+# Log the data that normalize() dropped ----
+# Cell lines that appear in more than one pool of a cell set (marked by filter_counts with "_+_")
+is_multi_pool = rep(FALSE, nrow(filtered_counts))
+if ("pool_id" %in% colnames(filtered_counts)) {
+  is_multi_pool = grepl("_+_", filtered_counts$pool_id, fixed = TRUE)
+}
+log_removals(filtered_counts[is_multi_pool], args$out, module = "normalize", step = "multi_pool_cell_lines",
+             reason = "cell_line_in_multiple_pools", category = "technical", level = "cell_line",
+             keys = c("cell_set", "pool_id", "depmap_id", "lua"), before = filter_control_barcodes(filtered_counts))
+# PCR wells without enough valid control barcodes to fit an intercept
+log_removals(dplyr::anti_join(filtered_counts[!is_multi_pool], normalized_counts, by = input_id_cols), args$out,
+             module = "normalize", step = "control_barcode_fit", reason = "not_enough_valid_control_barcodes",
+             category = "technical", level = "pcr_well", keys = c("pcr_plate", "pcr_well", "pert_plate"),
+             before = filtered_counts[!is_multi_pool])
 
 # Check that an appropriate pseudocount is provide if normalizing with a pseudocount
 if (norm_method == "normalize_with_pseudocount" && input_pseudocount < read_detection_limit) {

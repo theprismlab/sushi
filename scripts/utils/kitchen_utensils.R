@@ -354,3 +354,84 @@ write_out_table = function(table, path) {
   # Defaults should be no rownames and quote only when necessary
   readr::write_csv(x = table, file = path)
 }
+# REMOVAL LOGGING ----------
+# Every place the pipeline drops data records it here. The removal_report module
+# binds these logs into data_removal_report.csv and data_removal_summary.csv.
+
+# Columns that can identify a removed unit. Logs always carry all of them (NA when not applicable)
+# so that every module writes the same schema.
+REMOVAL_KEY_COLS = c("pcr_plate", "pcr_well", "pert_plate", "cell_set", "pool_id", "depmap_id", "lua",
+                     "pert_id", "pert_name", "pert_dose", "x_project_id")
+
+#' Reset a module's removal log
+#'
+#' Call once at the start of a module so that re-running it does not double count.
+#'
+#' @param out Build directory.
+#' @param module Name of the module.
+reset_removal_log = function(out, module) {
+  unlink(file.path(out, "removal_logs", paste0("removal_log_", module, c(".csv", "_totals.csv"))))
+}
+
+#' Log removed data
+#'
+#' Collapses the removed rows to one row per removed unit and appends them to
+#' <out>/removal_logs/removal_log_<module>.csv. Call once per step.
+#'
+#' @param removed Dataframe of the rows that were removed.
+#' @param out Build directory.
+#' @param module Name of the module doing the removal.
+#' @param step Name of the removal step inside the module.
+#' @param reason Why the rows were removed. Ignored if reason_col is given.
+#' @param category One of qc_flag, manual, skipped_well, technical, analysis, read_level, by_design.
+#' @param level Label for the unit of removal, for example "pcr_well".
+#' @param keys Columns that identify one removed unit. Columns missing from removed are skipped.
+#' @param before Optional dataframe of the data before removal, used for the denominators.
+#' @param reason_col Optional column in removed holding a per-row reason.
+#' @param reads_col Optional column in removed (and before) holding read counts to sum.
+log_removals = function(removed, out, module, step, reason, category, level, keys,
+                        before = NULL, reason_col = NULL, reads_col = NULL) {
+  log_dir = file.path(out, "removal_logs")
+  dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
+  keys = intersect(keys, REMOVAL_KEY_COLS)
+
+  # One row per group of `by`, with the number of source rows and reads in it
+  count_units = function(df, by) {
+    df = as.data.frame(df)
+    df$.reads = if (is.null(reads_col)) NA_real_ else as.numeric(df[[reads_col]])
+    df |>
+      dplyr::group_by(dplyr::across(tidyselect::all_of(intersect(by, colnames(df))))) |>
+      dplyr::summarise(n_rows = dplyr::n(), n_reads = sum(.reads), .groups = "drop")
+  }
+  append_csv = function(df, path) data.table::fwrite(df, path, append = file.exists(path))
+
+  if (nrow(removed) > 0) {
+    removed = as.data.frame(removed)
+    removed$reason = if (is.null(reason_col)) reason else as.character(removed[[reason_col]])
+    detail = count_units(removed, c("reason", keys))
+    detail[setdiff(REMOVAL_KEY_COLS, colnames(detail))] = NA
+    detail = detail |>
+      dplyr::mutate(module = module, step = step, category = category, level = level) |>
+      dplyr::select(module, step, reason, category, level, tidyselect::all_of(REMOVAL_KEY_COLS), n_rows, n_reads)
+    append_csv(detail, file.path(log_dir, paste0("removal_log_", module, ".csv")))
+  }
+  message(sprintf("Removal log - %s / %s: %d rows removed.", module, step, nrow(removed)))
+
+  # Denominators: number of units (and reads) that existed before removal, per plate
+  if (!is.null(before) && nrow(before) > 0) {
+    totals = count_units(before, keys) |>
+      count_units_per_plate(reads = !is.null(reads_col)) |>
+      dplyr::mutate(module = module, step = step, level = level) |>
+      dplyr::select(module, step, level, pert_plate, pcr_plate, n_total, n_reads_total)
+    append_csv(totals, file.path(log_dir, paste0("removal_log_", module, "_totals.csv")))
+  }
+}
+
+# Helper for log_removals: counts units per pert_plate / pcr_plate (whichever are present).
+count_units_per_plate = function(units, reads = FALSE) {
+  units[setdiff(c("pert_plate", "pcr_plate"), colnames(units))] = NA
+  units |>
+    dplyr::group_by(pert_plate, pcr_plate) |>
+    dplyr::summarise(n_total = dplyr::n(),
+                     n_reads_total = if (reads) sum(n_reads) else NA_real_, .groups = "drop")
+}

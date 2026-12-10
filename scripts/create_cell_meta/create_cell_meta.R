@@ -238,6 +238,7 @@ if (length(failed_cell_sets) > 0) {
 }
 
 # Convert cell set metadata to long form ----
+reset_removal_log(args$out, "create_cell_meta")
 if (args$verbose) {
   message("Converting cell set metadata to long form...")
 }
@@ -262,6 +263,14 @@ if (all_sets_exist) {
     message("All cell sets found in assay pool metadata")
   }
   
+  # Cell set members without an assay pool are dropped by the inner join below
+  log_removals(cell_set_meta_long %>%
+                 dplyr::anti_join(assay_pools_meta, by = c("cell_set" = "davepool_id", "members" = "depmap_id")) %>%
+                 dplyr::rename(depmap_id = members),
+               args$out, module = "create_cell_meta", step = "join_assay_pools", reason = "not_in_assay_pool",
+               category = "technical", level = "cell_line", keys = c("cell_set", "depmap_id"),
+               before = dplyr::rename(cell_set_meta_long, depmap_id = members))
+
   cell_set_assay_pool_meta <- cell_set_meta_long %>%
     dplyr::inner_join(assay_pools_meta, by = c("cell_set" = "davepool_id", "members" = "depmap_id"),
                       relationship = "many-to-many") %>%
@@ -283,9 +292,17 @@ if (all_sets_exist) {
   message("WARNING: One or more cell sets not found in assay pool metadata")
   message("Unable to include pool_id in cell set metadata")
   
-  cell_set_assay_pool_meta <- cell_set_meta_long %>%
+  cell_set_members <- cell_set_meta_long %>%
     dplyr::select(cell_set, depmap_id = members) %>%
-    dplyr::distinct() %>%
+    dplyr::distinct()
+
+  # Cell set members without cell line metadata are dropped by the inner join below
+  log_removals(dplyr::anti_join(cell_set_members, cell_line_meta, by = "depmap_id"), args$out,
+               module = "create_cell_meta", step = "join_cell_line_meta", reason = "not_in_cell_line_meta",
+               category = "technical", level = "cell_line", keys = c("cell_set", "depmap_id"),
+               before = cell_set_members)
+
+  cell_set_assay_pool_meta <- cell_set_members %>%
     dplyr::inner_join(cell_line_meta %>% select(depmap_id, lua), by = "depmap_id")
 }
 

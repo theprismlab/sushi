@@ -115,6 +115,9 @@ collate_fastq_reads= function(uncollapsed_raw_counts, sample_meta,
     stop('The sequencing index columns do not map 1 to 1 to the ID columns.')
   }
   
+  # Total reads in the chunk before any filtering - used for the removal log
+  n_reads_input= sum(uncollapsed_raw_counts$n)
+
   # Determine if 'flowcell_name' and flowcell_lane' are present in the uncollapsed raw counts file ----
   # If the columns are present, assume that uncollapsed_raw_counts is from Nori and filter for only valid flowcells
   # If not, the file could be from a MiSeq run or something else outside of Nori, so skip this filter step.
@@ -159,6 +162,9 @@ collate_fastq_reads= function(uncollapsed_raw_counts, sample_meta,
     print('Proceeding without filtering flowcells.')
   }
 
+  # Total reads left after the flowcell filter - used for the removal log
+  n_reads_valid_flowcell= sum(uncollapsed_raw_counts$n)
+
   # Validation: Check that sequencing_index_cols exist in uncollapsed_raw_counts ----
   if(!validate_columns_exist(sequencing_index_cols, uncollapsed_raw_counts)) {
     stop('Some sequencing_index_cols are NOT present in the uncollapsed_raw_counts')
@@ -197,10 +203,18 @@ collate_fastq_reads= function(uncollapsed_raw_counts, sample_meta,
     print('Warning: Low index purity!')
   } else {}
   
+  # Reads dropped by the flowcell filter and by the join to the sample meta - used for the removal log
+  read_drops= data.table::data.table(step= c('flowcell_filter', 'sequencing_index_join'),
+                                     reason= c('unexpected_flowcell', 'index_not_in_sample_meta'),
+                                     n= c(n_reads_input - n_reads_valid_flowcell,
+                                          n_reads_valid_flowcell - sum(summed_reads$n)),
+                                     n_before= c(n_reads_input, n_reads_valid_flowcell))
+
   # Return list of two dfs with known or unknown read counts ----
   print('Completing collate_fastq_reads.')
   return(list(prism_barcode_counts= summed_reads[summed_reads[[barcode_col]] %chin% known_barcodes,], 
-              unknown_barcode_counts= summed_reads[!summed_reads[[barcode_col]] %chin% known_barcodes,]))
+              unknown_barcode_counts= summed_reads[!summed_reads[[barcode_col]] %chin% known_barcodes,],
+              read_drops= read_drops))
 }
 
 # Record sample_meta rows where either flowcell_names or flowcell_lanes are NA.

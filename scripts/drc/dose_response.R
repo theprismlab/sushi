@@ -51,6 +51,14 @@ if (length(dose_cols) > 2) {
 # For CPS, the function should be called twice.
 drc_outputs = list()
 
+# Treatments without a dose response curve are written to the removal log
+reset_removal_log(build_dir, "drc")
+log_unfit = function(unfit, reason, before) {
+  log_removals(unfit, build_dir, module = "drc", step = paste0("dose_response_", cur_dose_col), reason = reason,
+               category = "analysis", level = "treatment",
+               keys = c("pert_plate", "pert_id", "pert_name", "x_project_id"), before = before)
+}
+
 for (idx in seq_along(dose_cols)) {
   cur_dose_col = dose_cols[idx]
   print(paste0("Working on DRC over ", cur_dose_col))
@@ -67,6 +75,7 @@ for (idx in seq_along(dose_cols)) {
   # Move to the next iteration if there are very few unique dose values.
   if (length(na.omit(unique(subset_l2fc[[cur_dose_col]]))) <= 4) {
     warning(paste0("Detected four or fewer unique doses in ", cur_dose_col, ". Skipping this dose."))
+    log_unfit(subset_l2fc, "four_or_fewer_doses_in_screen", before = subset_l2fc)
     next()
   }
 
@@ -82,6 +91,11 @@ for (idx in seq_along(dose_cols)) {
     l2fc_col = l2fc_col,
     cap_for_viability = cap_for_viability
   )
+
+  # Cell lines + treatments that are in the l2fc file but did not get a curve
+  curve_cols = unique(c(cell_line_cols, sig_cols[!grepl(cur_dose_col, sig_cols)]))
+  log_unfit(dplyr::anti_join(subset_l2fc, drc_outputs[[idx]], by = curve_cols),
+            "four_or_fewer_finite_doses", before = subset_l2fc)
 }
 
 dose_response = dplyr::bind_rows(drc_outputs)

@@ -328,8 +328,8 @@ generate_plate_cell_table = function(normalized_counts,
 #' @param error_rate_threshold A numeric threshold for the error rate (default: 0.05).
 #' @param pc_viability_threshold A numeric threshold for positive control viability
 #'   (default: 0.25).
-#' @param nc_raw_count_threshold A numeric threshold for negative control raw counts, where the
-#'   raw count is compared to the log of this value (default: 40).
+#' @param nc_raw_count_threshold A numeric threshold for the median raw count in the negative
+#'   controls. Counts at or below this value are flagged, matching qc_pass (default: 40).
 #'
 #' @return A data frame identical to \code{plate_cell_table} with an additional column \code{qc_flag}
 #'   that indicates the first QC flag applicable for each well.
@@ -350,14 +350,14 @@ plate_cell_qc_flags <- function(plate_cell_table,
         !!sym(paste0("mad_log_normalized_", negcon)) > nc_variability_threshold ~ "nc_variability",
         error_rate > error_rate_threshold ~ "error_rate",
         !!sym(paste0("viability_", poscon)) > pc_viability_threshold ~ "pc_viability",
-        !!sym(paste0("median_raw_", negcon)) < log(nc_raw_count_threshold) ~ "nc_raw_count",
+        !!sym(paste0("median_raw_", negcon)) <= nc_raw_count_threshold ~ "nc_raw_count",
         TRUE ~ NA_character_
       ))
   } else {
     qc_table <- plate_cell_table %>%
       mutate(qc_flag = case_when(
         !!sym(paste0("mad_log_normalized_", negcon)) > nc_variability_threshold ~ "nc_variability",
-        !!sym(paste0("median_raw_", negcon)) < log(nc_raw_count_threshold) ~ "nc_raw_count",
+        !!sym(paste0("median_raw_", negcon)) <= nc_raw_count_threshold ~ "nc_raw_count",
         TRUE ~ NA_character_
       ))
   }

@@ -54,6 +54,15 @@ corrected_l2fc = l2fc |>
   dplyr::bind_rows() |>
   dplyr::ungroup()
 
+# Log the rows dropped by the correction. The l2fc file sits in the build directory.
+# Rows are matched on every column that the correction does not change.
+reset_removal_log(dirname(args$l2fc), "bias_correction")
+unchanged_cols = setdiff(colnames(l2fc), c(l2fc_col, "l2fc", "l2fc_uncorrected", "negcon_log2_norm_n"))
+log_removals(dplyr::anti_join(l2fc, corrected_l2fc, by = unchanged_cols),
+             dirname(args$l2fc), module = "bias_correction", step = "apply_bias_correction",
+             reason = "non_finite_l2fc_or_negcon", category = "technical", level = "cell_line_treatment",
+             keys = c("pert_plate", "cell_set", "pool_id", "depmap_id", "lua", "pert_id", "pert_name", "pert_dose", "x_project_id"), before = l2fc)
+
 # Check the column has been generated
 if ("l2fc_uncorrected" %in% colnames(corrected_l2fc)) {
   if (!NA %in% unique(corrected_l2fc$l2fc_uncorrected)) {

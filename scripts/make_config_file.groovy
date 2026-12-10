@@ -95,6 +95,7 @@ pipeline {
         booleanParam(name: 'GENERATE_QC_TABLES', defaultValue: true, description: 'Generate MTS style QC tables')
         booleanParam(name: 'GENERATE_QC_TABLES_2', defaultValue: false, description: 'Generate QC tables post-lfc. Only check this if you are computing log fold changes.')
         booleanParam(name: 'QC_IMAGES', defaultValue: false, description: 'Check this to trigger the QC images job.')
+        booleanParam(name: 'REMOVAL_REPORT', defaultValue: true, description: 'Combine the removal logs written by the other modules into data_removal_report.csv and data_removal_summary.csv.')
         booleanParam(name: 'FILTER_QC_FLAGS', defaultValue: true, description: 'Filters data that have qc_flags.')
         booleanParam(name: 'FILTER_FAILED_LINES', defaultValue: true, description: 'Filter cell lines from LFC and collapsed LFC that have failed QC.')
 
@@ -448,6 +449,9 @@ pipeline {
                         }
                         if (params.QC_IMAGES) {
                             scriptsToRun.add('filter_counts_qc/filter_counts_qc.sh')
+                        }
+                        if (params.REMOVAL_REPORT) {
+                            scriptsToRun.add('removal_report/removal_report.sh')
                         }
                         if (params.JOIN_METADATA) {
                             scriptsToRun.add('join_metadata/join_metadata.sh')

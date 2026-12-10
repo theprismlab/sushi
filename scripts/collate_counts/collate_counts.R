@@ -43,6 +43,7 @@ if (args$out == "") {
 
 # If the output files already exist, remove them ----
 delete_existing_files(args$out, "barcode_counts")
+reset_removal_log(args$out, "collate_counts")
 
 # Read in metadata files as data.table objects ----
 cell_line_meta= read_data_table(args$cell_line_meta)
@@ -116,6 +117,20 @@ unknown_barcode_counts= unknown_barcode_counts[, .(n= sum(n)), by= c(id_cols, ar
 if(nrow(prism_barcode_counts) == 0) {
   stop('ERROR: Empty file generated. No rows in prism_barcode_counts output.')
 }
+
+# Log the reads that were dropped ----
+# Reads from unexpected flowcells and reads whose indices are not in the sample meta, summed across chunks
+read_drops= data.table::rbindlist(lapply(chunked_results, function(x) x$read_drops))
+read_drops= read_drops[, .(n= sum(n), n_before= sum(n_before)), by= .(step, reason)]
+for(i in seq_len(nrow(read_drops))) {
+  log_removals(read_drops[i][n > 0], args$out, module= 'collate_counts', step= read_drops$step[i],
+               reason= read_drops$reason[i], category= 'read_level', level= 'run', keys= character(0),
+               before= data.frame(n= read_drops$n_before[i]), reads_col= 'n')
+}
+# Reads with barcodes that are not a known cell line or control barcode
+log_removals(unknown_barcode_counts, args$out, module= 'collate_counts', step= 'unknown_barcodes',
+             reason= 'unknown_barcode', category= 'read_level', level= 'pcr_well', keys= id_cols,
+             before= rbind(prism_barcode_counts, unknown_barcode_counts), reads_col= 'n')
 
 # Write out files ----
 out_file = file.path(args$out, args$prism_barcode_counts_file)
