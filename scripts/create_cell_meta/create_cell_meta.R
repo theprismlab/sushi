@@ -264,7 +264,9 @@ if (all_sets_exist) {
   }
   
   # Cell set members without an assay pool are dropped by the inner join below
+  # Blank members (a stray ";" in the member list) are not cell lines and are not logged
   log_removals(cell_set_meta_long %>%
+                 dplyr::filter(!members %in% c(NA, "NA", "", " ")) %>%
                  dplyr::anti_join(assay_pools_meta, by = c("cell_set" = "davepool_id", "members" = "depmap_id")) %>%
                  dplyr::rename(depmap_id = members),
                args$out, module = "create_cell_meta", step = "join_assay_pools", reason = "not_in_assay_pool",

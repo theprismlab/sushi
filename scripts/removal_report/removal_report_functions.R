@@ -112,17 +112,25 @@ build_removal_grid = function(logs, sample_meta, cell_set_and_pool_meta) {
     dplyr::filter(category != "read_level", step != "control_barcodes",
                   is.na(pert_id), is.na(pert_name), is.na(pert_dose)) |>
     dplyr::arrange(match(module, MODULE_ORDER))
+  # A row without the key its level is named for cannot be placed. Without this, a cell line logged
+  # with a missing depmap_id would match every point of its cell set.
+  required = dplyr::case_when(grepl("cell_line", logs$level) ~ is.na(logs$depmap_id),
+                              grepl("well", logs$level) ~ is.na(logs$pcr_well),
+                              .default = FALSE)
+  logs = logs[!required, ]
   logs$order = seq_len(nrow(logs))
   # A cell line identifies its pool, and lines in several pools are logged with a joined pool_id
   logs$pool_id[!is.na(logs$depmap_id)] = NA
 
-  # Match each log row to its points on whichever keys it has
+  # Match the rows of each step to their points on the keys that step logs. A row that is missing one
+  # of its step's keys (a blank cell set member, say) matches nothing, rather than every point that
+  # shares its remaining keys.
   removed = data.table::data.table(order = integer())
   if (nrow(logs) > 0) {
-    key_pattern = apply(!is.na(logs[POINT_COLS]), 1, function(has) paste(POINT_COLS[has], collapse = ","))
-    removed = lapply(split(logs, key_pattern), function(part) {
-      by = POINT_COLS[!is.na(unlist(part[1, POINT_COLS]))]
-      if (length(by) == 0) return(NULL) # nothing to match on
+    removed = lapply(split(logs, paste(logs$module, logs$step)), function(part) {
+      by = POINT_COLS[colSums(!is.na(part[POINT_COLS])) > 0]
+      part = part[stats::complete.cases(part[by]), ]
+      if (length(by) == 0 || nrow(part) == 0) return(NULL) # nothing to match on
       merge(points, data.table::as.data.table(part[c(by, "order")]), by = by, allow.cartesian = TRUE)
     }) |> data.table::rbindlist(fill = TRUE)
   }

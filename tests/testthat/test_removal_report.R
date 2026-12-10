@@ -105,8 +105,8 @@ test_that("the removal grid counts removed and kept points at both grains", {
   cells = data.frame(cell_set = "CS1", pool_id = c("PA", "PA", "PB"),
                      depmap_id = c("ACH-1", "ACH-2", "ACH-3"), lua = c("L1", "L2", "L3"))
 
-  log_row = function(...) {
-    row = list(...)
+  log_row = function(..., level = NA) {
+    row = list(..., level = level)
     row[setdiff(c("category", REMOVAL_KEY_COLS), names(row))] = NA
     as.data.frame(row)
   }
@@ -118,6 +118,10 @@ test_that("the removal grid counts removed and kept points at both grains", {
             pcr_plate = "P1", pcr_well = "A01", pert_plate = "PERT1", cell_set = "CS1"),
     log_row(module = "filter_counts", step = "skipped_wells", reason = "skipped_by_echo", category = "skipped_well",
             pcr_plate = "P2", pcr_well = "A02", pert_plate = "PERT1", cell_set = "CS1", pool_id = "PB"),
+    # A blank cell set member, logged without a depmap_id as the only row of its step.
+    # It must not be read as "the whole cell set".
+    log_row(module = "create_cell_meta", step = "join_assay_pools", reason = "not_in_assay_pool",
+            category = "technical", level = "cell_line", cell_set = "CS1"),
     # Not placed on the grid: reads, control barcodes and treatment level removals
     log_row(module = "collate_counts", step = "unknown_barcodes", reason = "unknown_barcode",
             category = "read_level", pcr_plate = "P1", pcr_well = "A02"),
